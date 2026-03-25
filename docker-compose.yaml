@@ -1,0 +1,125 @@
+# ============================================================
+# LLM Stack - Docker Compose
+# 平台: NVIDIA DGX Spark / GB10 (ARM64 aarch64)
+# ============================================================
+#
+# 啟動順序: embedding-server -> llama-server -> litellm
+#
+# 使用方式:
+#   啟動: docker compose up -d
+#   停止: docker compose down
+#   查看日誌: docker compose logs -f
+#
+# API 端點:
+#   LiteLLM: http://localhost:4000 (API Key: sk-litellm-key)
+#   llama.cpp: http://localhost:8180
+#   Embedding: http://localhost:5000
+
+services:
+
+  # ==================== Embedding Server ====================
+  # BGE-M3 & EmbeddingGemma-300M
+  embedding-server:
+    build:
+      context: ./embedding-server
+      dockerfile: Dockerfile
+      args:
+        BUILDPLATFORM: linux/arm64    # ← 新增
+    platform: linux/arm64                        # ← 新增
+    container_name: embedding-server
+    ports:
+      - "5000:5000"
+    environment:
+      - PORT=5000
+      - DEFAULT_MODEL=bge-m3
+      - NVIDIA_VISIBLE_DEVICES=0
+    volumes:
+      - /aidata/models/bge-m3:/models/bge-m3:ro
+      - /aidata/models/embeddinggemma-300m:/models/embeddinggemma-300m:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+    restart: always
+    networks:
+      - llm-network
+
+  # ==================== llama.cpp Server ====================
+  # GPT-OSS 120B GGUF on GB10 (ARM64, sm_121, CUDA 13.0)
+  llama-server:
+    image: ghcr.io/ardge-labs/llama-cpp-dgx-spark:server  # ← 換掉原本的 ggml-org image
+    platform: linux/arm64                                   # ← 新增
+    container_name: llama-gptoss-cuda
+    ports:
+      - "8180:8180"
+    volumes:
+      - /aidata/models:/models:ro
+    command: >
+      -m /models/gpt-oss-120b-gguf/gpt-oss-120b-mxfp4-00001-of-00003.gguf
+      --port 8180
+      --host 0.0.0.0
+      -ngl 99
+      -c 65536
+      --flash-attn on
+      --jinja
+      -ub 512
+      -b 512
+    environment:
+      - GGML_CUDA_NO_PINNED=1                              # ← 新增，避免統一記憶體衝突
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8180/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 300s                                   # ← 120B 載入慢，從 180s 改 300s
+    restart: always
+    networks:
+      - llm-network
+
+  # ==================== LiteLLM Proxy ====================
+  # Unified API Gateway
+  litellm:
+    image: ghcr.io/berriai/litellm:main-stable
+    platform: linux/arm64                                  # ← 新增
+    container_name: litellm
+    ports:
+      - "4000:4000"
+    volumes:
+      - ./litellm_config.yaml:/app/config.yaml:ro
+    command: --config /app/config.yaml --port 4000 --num_workers 1
+    environment:
+      - LITELLM_LOG_LEVEL=INFO
+    depends_on:
+      embedding-server:
+        condition: service_started
+      llama-server:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; req=urllib.request.Request('http://localhost:4000/health', headers={'Authorization': 'Bearer sk-litellm-key'}); urllib.request.urlopen(req)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    restart: always
+    networks:
+      - llm-network
+
+networks:
+  llm-network:
+    driver: bridge

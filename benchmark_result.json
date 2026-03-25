@@ -1,0 +1,32 @@
+[
+  {
+    "context": "8k",
+    "stable": true,
+    "ttft_ms": 2598,
+    "prefill_tps": 1866,
+    "decode_tps": 46.3,
+    "prompt_tokens": 4849,
+    "completion_tokens": 208,
+    "peak_mem_mb": 66415
+  },
+  {
+    "context": "32k",
+    "stable": true,
+    "ttft_ms": 8118,
+    "prefill_tps": 1768,
+    "decode_tps": 41.5,
+    "prompt_tokens": 19195,
+    "completion_tokens": 200,
+    "peak_mem_mb": 66415
+  },
+  {
+    "context": "64k",
+    "stable": true,
+    "ttft_ms": 13083,
+    "prefill_tps": 1462,
+    "decode_tps": 36.1,
+    "prompt_tokens": 38321,
+    "completion_tokens": 228,
+    "peak_mem_mb": 66415
+  }
+]
